@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+  <title>Mémoire du naufrage — p5.js</title>
+
+  <script src="https://cdn.jsdelivr.net/npm/p5@1.9.4/lib/p5.min.js"></script>
+
+  <style>
+    /*
+      Style général de la page :
+      
+    */
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #04070c;
+      color: white;
+      font-family: Arial, sans-serif;
+      overflow: hidden;
+    }
+
+    /*
+      Petit panneau d’introduction 
+    */
+    #info {
+      position: fixed;
+      top: 14px;
+      left: 14px;
+      background: rgba(0,0,0,0.3);
+      padding: 10px 12px;
+      border-radius: 12px;
+      backdrop-filter: blur(8px);
+      max-width: 320px;
+      line-height: 1.4;
+      z-index: 10;
+    }
+
+    #info h1 {
+      margin: 0 0 6px 0;
+      font-size: 17px;
+      font-weight: 600;
+    }
+
+    #info p {
+      margin: 4px 0;
+      font-size: 12px;
+      opacity: 0.85;
+    }
+
+    canvas {
+      display: block;
+    }
+  </style>
+</head>
+<body>
+ 
+
+  <script>
+    // =========================================================
+    // 1. VARIABLES GLOBALES
+    // =========================================================
+    // Ces variables sont utilisées dans tout le programme.
+
+    let table;                // contiendra le fichier CSV du Titanic
+    let passengers = [];      // liste des passagers transformés en objets visuels
+    let stars = [];           // petites lumières du fond
+    let hoveredPassenger = null; // passager actuellement sous la souris
+
+
+    // =========================================================
+    // 2. PRELOAD : CHARGER LES DONNÉES 
+    // =========================================================
+    function preload() {
+      table = loadTable('titanic.csv', 'csv', 'header');
+    }
+
+
+    // =========================================================
+    // 3. SETUP : INITIALISATION DE LA SCÈNE
+    // =========================================================
+    // préparation de  l’espace visuel 
+    function setup() {
+      createCanvas(windowWidth, windowHeight);
+      rectMode(CENTER);
+      noStroke();
+
+      //  des étoiles au fonds
+      for (let i = 0; i < 120; i++) {
+        stars.push({
+          x: random(width),            // position horizontale 
+          y: random(height * 0.78),    // position verticale 
+          s: random(0.4, 1.8),         // taille
+          a: random(20, 90),           // opacité
+          tw: random(TWO_PI)          
+        });
+      }
+
+      // On construit les objets "passagers" à partir du fichier CSV
+      buildPassengersFromTable();
+    }
+
+
+    // =========================================================
+    // 4. DRAW : BOUCLE PRINCIPALE DE L’ANIMATION
+    // =========================================================
+    // Cette fonction tourne en continu
+    function draw() {
+      drawBackground();
+      updateHover();
+      drawFamilyLinks();
+      drawPassengers();
+      drawTitle();
+    }
+
+
+    // =========================================================
+    // 5. LE FOND : ENTRE MER ET CIEL
+    // =========================================================
+    // Le fond est  ambigu : il peut évoquer à la fois
+    // le ciel nocturne, l’eau, et la profondeur.
+    function drawBackground() {
+      background(4, 7, 12);
+
+      // Dégradé vertical du haut vers le bas.
+      for (let y = 0; y < height; y += 2) {
+        let inter = map(y, 0, height, 0, 1);
+
+        let c = inter < 0.6
+          ? lerpColor(color(4, 7, 12), color(8, 18, 34), map(inter, 0, 0.6, 0, 1))
+          : lerpColor(color(8, 18, 34), color(7, 32, 48), map(inter, 0.6, 1, 0, 1));
+
+        stroke(c);
+        line(0, y, width, y);
+      }
+
+      noStroke();
+
+      // Couches organiques en bas :
+      // elles évoquent la mer ou une matière fluide.
+      for (let i = 0; i < 4; i++) {
+        let yy = height * 0.72 + i * 22;
+        fill(15, 52, 80, 16 - i * 2.5);
+        beginShape();
+
+        for (let x = 0; x <= width; x += 20) {
+          let wave = sin(x * 0.009 + frameCount * 0.008 + i) * 8;
+          let wave2 = noise(x * 0.0022, frameCount * 0.0018 + i * 10) * 20;
+          vertex(x, yy + wave + wave2);
+        }
+
+        vertex(width, height);
+        vertex(0, height);
+        endShape(CLOSE);
+      }
+    }
+
+
+    // =========================================================
+    // 6. TITRE
+    // =========================================================
+    
+    function drawTitle() {
+      fill(255, 215);
+      textAlign(CENTER);
+      textSize(26);
+      text('Mémoire du naufrage', width / 2, 42);
+
+      fill(180, 205, 220, 90);
+      textSize(11);
+      text('présences, absences, liens', width / 2, 62);
+    }
+
+
+    // =========================================================
+    // 7. CONSTRUIRE LES PASSAGERS À PARTIR DU CSV
+    // =========================================================
+    // C’est une fonction centrale.
+    // chaque ligne du CSV devient une présence visuelle.
+    function buildPassengersFromTable() {
+      passengers = [];
+
+      // On récupère tous les âges valides pour calculer une médiane.
+      let ages = [];
+      for (let r = 0; r < table.getRowCount(); r++) {
+        let ageValue = parseFloat(table.getString(r, 'Age'));
+        if (!isNaN(ageValue)) ages.push(ageValue);
+      }
+
+      const medianAge = getMedian(ages.length ? ages : [30]);
+
+      // On parcourt chaque ligne de la base de données.
+      for (let r = 0; r < table.getRowCount(); r++) {
+        let name = table.getString(r, 'Name') || 'Unknown';
+        let pclass = int(table.getString(r, 'Pclass')) || 3;
+        let survived = int(table.getString(r, 'Survived')) || 0;
+        let sex = String(table.getString(r, 'Sex') || 'male').trim().toLowerCase();
+        let age = parseFloat(table.getString(r, 'Age'));
+        let ticket = '';
+        let sibSp = int(table.getString(r, 'Siblings/Spouses Aboard')) || 0;
+        let parch = int(table.getString(r, 'Parents/Children Aboard')) || 0;
+
+        // familySignal devient vrai si la personne voyage avec des proches.
+        let familySignal = sibSp > 0 || parch > 0;
+
+        // On extrait le nom de famille à partir du nom complet.
+        let surname = extractSurname(name);
+
+        // Si l’âge manque, on le remplace par l’âge médian.
+        if (isNaN(age)) age = medianAge;
+
+        // ---------------------------------------------------------
+        // POSITION DES POINTS : SELON QUOI ?
+        // ---------------------------------------------------------
+       
+        // horizontalement : les points sont placés selon la classe sociale.
+        // Verticalement : ils sont placés selon l’âge."
+
+        // Position horizontale selon la classe sociale.
+       
+        let xBase = pclass === 1 ? width * 0.2 : pclass === 2 ? width * 0.5 : width * 0.8;
+
+        // Petit décalage aléatoire pour éviter des colonnes trop mécaniques
+        let x = xBase + random(-width * 0.07, width * 0.07);
+
+        // Position verticale selon l’âge.
+        // Les plus jeunes sont plus bas, les plus âgés plus haut.
+        // Ici on crée deux limites verticales dans le canvas.
+        
+        let yTop = height * 0.16;
+        let yBottom = height * 0.83;
+        // convertir une valeur d’un intervalle vers un autre intervalle.
+        let y = map(age, 0, 80, yBottom, yTop);
+
+        // Taille aléatoire du point.
+        let size = random(4.8, 6.8);
+
+        // Couleur selon la survie.
+        let col = survived === 1
+          ? color(160, 220, 245, 170)   // bleu clair : survivant
+          : color(135, 58, 70, 120);    // rouge sombre : mort
+
+        // On crée un objet Passenger.
+        passengers.push(new Passenger({
+          x, y, size, sex, col, survived, pclass, age,
+          name, ticket, sibSp, parch, familySignal, surname
+        }));
+      }
+    }
+
+
+    // =========================================================
+    // 8. EXTRAIRE LE NOM DE FAMILLE
+    // =========================================================
+    // Le nom de famille permet de reconstituer des parentés probables.
+    function extractSurname(name) {
+      if (!name) return '';
+      // enlève les espaces
+      let raw = String(name).trim();
+
+      // Format du type "Nom, Prénom"
+      if (raw.includes(',')) {
+        return raw.split(',')[0].trim().toLowerCase();
+      }
+
+      // Sinon on prend le dernier mot.
+      let cleaned = raw.replace(/\([^)]*\)/g, '').trim();
+      let parts = cleaned.split(/\s+/);
+      return parts.length ? parts[parts.length - 1].toLowerCase() : '';
+    }
+
+
+    // =========================================================
+    // 9. CALCUL DE LA MÉDIANE
+    // =========================================================
+    function getMedian(arr) {
+       // On crée une copie du tableau pour éviter de modifier l'original
+      const sorted = [...arr].sort((a, b) => a - b);
+      const mid = floor(sorted.length / 2);
+
+      if (sorted.length % 2 === 0) {
+        //On calcule donc la moyenne des deux.
+        return (sorted[mid - 1] + sorted[mid]) / 2;
+      }
+
+      return sorted[mid];
+    }
+
+
+    // =========================================================
+    // 10. DÉTECTER LE PASSAGER SURVOLÉ
+    // =========================================================
+  
+    // je calcule quel point est le plus proche de la souris."
+    function updateHover() {
+      hoveredPassenger = null;
+      let minDist = Infinity;
+
+      for (let p of passengers) {
+        let d = dist(mouseX, mouseY, p.x, p.y);
+
+        if (d < max(12, p.size * 1.8) && d < minDist) {
+          // Ce passager devient le passager survolé.
+          hoveredPassenger = p;
+          minDist = d;
+        }
+      }
+    }
+
+
+    // =========================================================
+    // 11. TROUVER LES MEMBRES FAMILIAUX PROBABLES
+    // =========================================================
+    // Les parentés probables sont déduites à partir du nom de famille
+    // et du fait qu’il existe un signal familial dans les données.
+    function getFamilyMembers(target) {
+      if (!target || !target.familySignal) return [];
+
+      return passengers.filter(other => {
+        // On ignore le passager lui-même.
+      // Sinon il serait considéré comme membre de sa propre famille.
+        if (other === target) return false;
+
+        let sameSurname = target.surname && other.surname && target.surname === other.surname;
+        let familyContext = target.familySignal || other.familySignal;
+        // Si ces conditions sont vraies,
+       // filter() garde ce passager dans la liste finale.
+        return familyContext && sameSurname;
+      });
+    }
+
+
+    // =========================================================
+    // 12. DESSINER UN LIEN ENTRE DEUX PASSAGERS
+    // =========================================================
+    // "Cette fonction dessine un trait lumineux entre deux points,
+    function drawSingleLink(a, b) {
+      let t = 0.5 + 0.5 * sin(frameCount * 0.035 + a.offset + b.offset);
+
+      stroke(185, 225, 255, 18 + 55 * t);
+      strokeWeight(1.2);
+      line(a.x, a.y, b.x, b.y);
+
+      noStroke();
+      fill(190, 225, 255, 12 + 18 * t);
+      circle(
+        lerp(a.x, b.x, 0.5),
+        lerp(a.y, b.y, 0.5),
+        2 + 2 * t
+      );
+    }
+
+
+    // =========================================================
+    // 13. DESSINER LES CONSTELLATIONS FAMILIALES
+    // =========================================================
+    //
+    // Quand je survole une personne, elle se relie à ses proches probables,
+    // puis ces proches se relient aussi entre eux.
+    function drawFamilyLinks() {
+      if (!hoveredPassenger) return;
+
+      let family = getFamilyMembers(hoveredPassenger);
+      if (!family.length) return;
+
+      // 1. personne survolée -> membres probables
+      for (let member of family) {
+        drawSingleLink(hoveredPassenger, member);
+      }
+
+      // 2. membres probables -> entre eux
+      for (let i = 0; i < family.length; i++) {
+        for (let j = i + 1; j < family.length; j++) {
+          let a = family[i];
+          let b = family[j];
+
+          let sameSurname = a.surname && b.surname && a.surname === b.surname;
+          let familyContext = a.familySignal || b.familySignal;
+
+          if (familyContext && sameSurname) {
+            drawSingleLink(a, b);
+          }
+        }
+      }
+
+      noStroke();
+    }
+
+
+    // =========================================================
+    // 14. DESSINER TOUS LES PASSAGERS
+    // =========================================================
+    // À l’oral :
+    // Chaque passager met à jour sa petite oscillation,
+    // puis s’affiche selon qu’il est survolé, lié ou non."
+    function drawPassengers() {
+      let family = hoveredPassenger ? getFamilyMembers(hoveredPassenger) : [];
+
+      for (let p of passengers) {
+         // La méthode update() modifie légèrement sa position
+    // pour créer une oscillation douce.
+        p.update();
+
+        let isHovered = hoveredPassenger === p;
+        let isFamily = family.includes(p);
+        // isHovered → ce passager est-il sous la souris ?
+    // isFamily → fait-il partie de la famille affichée ?
+    // hoveredPassenger !== null → est-ce qu'un passager
+    // est actuellement survolé ?
+     // - le passager survolé devient plus visible
+    // - la famille devient lumineuse
+    // - les autres passagers deviennent plus discrets
+        p.display(isHovered, isFamily, hoveredPassenger !== null);
+      }
+    }
+
+
+    // =========================================================
+    // 15. LA CLASSE PASSENGER
+    // =========================================================
+    // À l’oral :
+    // "Chaque passager est transformé en un objet avec une position,
+    // une apparence, et un comportement flottant."
+    class Passenger {
+      constructor(data) {
+        this.baseX = data.x;
+        this.baseY = data.y;
+
+        this.x = data.x;
+        this.y = data.y + random(-4, 4);
+
+        this.size = data.size;
+        this.sex = data.sex;
+        this.col = data.col;
+
+        this.survived = data.survived;
+        this.pclass = data.pclass;
+        this.age = data.age;
+        this.name = data.name;
+        this.ticket = data.ticket;
+        this.sibSp = data.sibSp;
+        this.parch = data.parch;
+        this.familySignal = data.familySignal;
+        this.surname = data.surname;
+        // Cela évite qu'ils bougent tous de la même façon.
+        this.offset = random(TWO_PI);
+        // Vitesse du mouvement flottant.
+        this.speed = random(0.0025, 0.1);
+        // Phase aléatoire utilisée pour l'effet
+    // de respiration lumineuse.
+        this.phase = random(TWO_PI);
+      }
+
+      // Mouvement léger : le point flotte autour de sa position de base.
+      update() {
+        this.x = this.baseX + sin(frameCount * this.speed + this.offset) * 1.6;
+        this.y = this.baseY + cos(frameCount * this.speed * 0.8 + this.offset) * 1.2;
+      }
+
+      // Affichage du passager.
+      display(isHovered, isFamily, hasHover) {
+        // Effet de respiration lumineuse.
+        let breath = 0.82 + 0.18 * sin(frameCount * 0.025 + this.phase);
+        // Opacité de base du point.
+        let baseAlpha = alpha(this.col);
+        let alphaValue = baseAlpha;
+
+        // Si on survole une personne, tout le reste s’efface un peu,
+        // sauf la constellation familiale.
+        if (hasHover && !isHovered && !isFamily) alphaValue = 16;
+        if (isFamily) alphaValue = 220;
+
+        // Halo des survivants.
+        if (this.survived === 1) {
+          fill(red(this.col), green(this.col), blue(this.col),  18* breath);
+          circle(this.x, this.y, this.size *3.4);
+        }
+
+        //  des membres familiaux probables.
+        if (isFamily) {
+          fill(185, 220, 245, 16 * breath);
+          circle(this.x, this.y, this.size * 4.5);
+        }
+
+        // Couleur du point principal.
+        fill(red(this.col), green(this.col), blue(this.col), alphaValue);
+
+        push();
+        translate(this.x, this.y);
+
+     
+        // Forme selon le sexe.
+        // femme = cercle
+        // homme = carré arrondi
+        if (this.sex === 'female') {
+          circle(0, 0, isHovered ? this.size * 1.35 : this.size);
+        } else {
+          rect(
+            0, 0,
+            isHovered ? this.size * 1.28 : this.size,
+            isHovered ? this.size * 1.28 : this.size,
+            1.3
+          );
+        }
+        pop();
+
+        // Si le point est survolé, on affiche un cercle extérieur
+        // et le nom de famille.
+        if (isHovered) {
+          noFill();
+          stroke(220, 242, 255, 150);
+          strokeWeight(1);
+          circle(this.x, this.y, this.size * 3.2 + 10 * breath);
+          noStroke();
+
+          fill(255, 255, 255, 180);
+          textAlign(CENTER);
+          textSize(11);
+          text(this.surname.toUpperCase(), this.x, this.y - 16);
+        }
+      }
+    }
+
+
+    // =========================================================
+    // 16. ADAPTATION À LA TAILLE DE LA FENÊTRE
+    // =========================================================
+    function windowResized() {
+      resizeCanvas(windowWidth, windowHeight);
+      buildPassengersFromTable();
+    }
+  </script>
+</body>
+</html>
